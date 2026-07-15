@@ -108,7 +108,7 @@ void loop() {
 
 ## PlatformIO example (WiFi station)
 
-The [`Logging`](examples/Logging/Logging.cpp) example connects as a WiFi station. Credentials are passed via build flags in [`platformio.ini`](platformio.ini):
+The [`Logging`](examples/Logging/Logging.ino) example connects as a WiFi station. Credentials are passed via build flags in [`platformio.ini`](platformio.ini):
 
 ```ini
 build_flags =
@@ -124,6 +124,47 @@ export WIFI_PASSWORD='MyPassword'
 pio run -e arduino-3 -t upload
 ```
 
+On ESP32 boards with USB-CDC as `Serial` (e.g. ESP32-C6 DevKit), call `Serial.setTxTimeoutMs(0)` after `Serial.begin()` so setup and logging do not block when no USB terminal is connected. The examples use [`beginUsbSerialNonBlocking()`](examples/WslExampleUtils.h) for this.
+
+## MycilaLogger integration
+
+[`WebSerial`](src/MycilaWebSerial.h) extends Arduino `Print`, so [MycilaLogger](https://github.com/mathieucarbou/MycilaLogger) can forward structured logs to Serial, WebSerial, or both:
+
+```c++
+#include <MycilaLogger.h>
+#include <MycilaWebSerial.h>
+
+Mycila::Logger logger;
+WebSerial webSerial;
+
+void setup() {
+  webSerial.setBuffer(256);  // required before begin()
+  server.begin();
+  webSerial.begin(server);
+
+  logger.forwardTo(&Serial);
+  logger.forwardTo(&webSerial);  // omit either line for single output
+  logger.info("APP", "hello");
+}
+```
+
+Switch outputs at runtime via `logger.getOutputs().clear()` then re-register sinks. The [`Logger`](examples/Logger/Logger.ino) example defaults to both and accepts `log serial`, `log webserial`, and `log both` from the WebSerial terminal or USB Serial.
+
+Build the Logger example locally (uses sibling fork at `../MycilaLogger`):
+
+```bash
+PLATFORMIO_SRC_DIR=examples/Logger pio run -e logger -t upload
+```
+
+## Examples
+
+| Example | Description |
+|---------|-------------|
+| [`Logging`](examples/Logging/Logging.ino) | Raw `WebSerial` print/printf demo |
+| [`Logger`](examples/Logger/Logger.ino) | MycilaLogger with runtime Serial / WebSerial / both toggle |
+| [`HighPerf`](examples/HighPerf/HighPerf.ino) | High-throughput `send()` benchmark |
+| [`DataLogger`](examples/DataLogger/DataLogger.ino) | v8 only (AsyncWebServer), not in CI |
+
 ## Endpoints
 
 | Service | Port | Default path |
@@ -134,7 +175,3 @@ pio run -e arduino-3 -t upload
 Both paths are configurable in `begin(server, htmlPath, wsPath)`.
 
 To add a logo, register a `/logo` handler on your `WebServer`.
-
-## DataLogger example
-
-The [`DataLogger`](examples/DataLogger/DataLogger.ino) example still targets **v8** (AsyncWebServer + MycilaESPConnect) and is not built in CI for v9.

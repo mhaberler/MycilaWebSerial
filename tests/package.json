@@ -1,0 +1,7 @@
+{
+  "name": "mycilawebserial-tests",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "^1.51.0"
+  }
+}

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 #if defined(ESP32)
   #include <mbedtls/sha1.h>
@@ -121,6 +122,7 @@ void WebSerial::handleClient() {
 
   // Poll clients — same structure as PicoWebsocket multi_client example.
   uint8_t buffer[128];
+  std::vector<std::string> inbound;
 
   for (auto it = _wsClients.begin(); it != _wsClients.end();) {
     WsClient& websocket = *it;
@@ -141,11 +143,16 @@ void WebSerial::handleClient() {
       if (bytesRead == 4 && memcmp(buffer, "ping", 4) == 0) {
         websocket.ws.write(reinterpret_cast<const uint8_t*>("pong"), 4, true, false);
       } else if (_recv) {
-        _recv(buffer, static_cast<size_t>(bytesRead));
+        inbound.emplace_back(reinterpret_cast<char*>(buffer), static_cast<size_t>(bytesRead));
       }
     }
 
     ++it;
+  }
+
+  // Dispatch after polling so onMessage handlers can safely write back to WebSerial.
+  for (const auto& msg : inbound) {
+    _recv(reinterpret_cast<uint8_t*>(const_cast<char*>(msg.data())), msg.size());
   }
 }
 

@@ -39,6 +39,9 @@ jobs:
           - env: ci-arduino-3
             board: esp32-c6-devkitc-1
 
+          - env: ci-logger
+            board: esp32-c6-devkitc-1
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -62,5 +65,10 @@ jobs:
           pip install --upgrade platformio
           pip install --upgrade intelhex
 
-      - run: PLATFORMIO_SRC_DIR=examples/Logging PIO_BOARD=${{ matrix.board }} pio run -e ${{ matrix.env }}
-      - run: PLATFORMIO_SRC_DIR=examples/HighPerf PIO_BOARD=${{ matrix.board }} pio run -e ${{ matrix.env }}
+      - run: |
+          if [ "${{ matrix.env }}" = "ci-logger" ]; then
+            PLATFORMIO_SRC_DIR=examples/Logger PIO_BOARD=${{ matrix.board }} pio run -e ci-logger
+          else
+            PLATFORMIO_SRC_DIR=examples/Logging PIO_BOARD=${{ matrix.board }} pio run -e ${{ matrix.env }}
+            PLATFORMIO_SRC_DIR=examples/HighPerf PIO_BOARD=${{ matrix.board }} pio run -e ${{ matrix.env }}
+          fi

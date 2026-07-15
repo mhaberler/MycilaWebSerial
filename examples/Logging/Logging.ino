@@ -13,6 +13,7 @@
 #include <MycilaWebSerial.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include "../WslExampleUtils.h"
 
 #ifndef WIFI_SSID
   #error "WIFI_SSID is not defined. Set WIFI_SSID/WIFI_PASSWORD in the environment or platformio.ini."
@@ -50,7 +51,7 @@ static void connectWiFi() {
 }
 
 void setup() {
-  Serial.begin(115200);
+  beginUsbSerialNonBlocking();
 
   connectWiFi();
 
