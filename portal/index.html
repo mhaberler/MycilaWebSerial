@@ -249,7 +249,6 @@
             initWebSocket();
         }, 3000);
         terminalWrite("[WebSerial] Connecting ...");
-        console.log("[WebSerial] gateway", gateway);
         websocket = new WebSocket(gateway);
         websocket.onopen = onOpen;
         websocket.onclose = onClose;
