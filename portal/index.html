@@ -191,7 +191,8 @@
     </div>
 </body>
 <script>
-    let gateway = ((window.location.protocol === "https:") ? "wss://" : "ws://") + window.location.host + (window.location.pathname.endsWith("/") ? window.location.pathname.slice(0, -1) : window.location.pathname) + 'ws';
+    let wsPath = (window.location.pathname.endsWith("/") ? window.location.pathname.slice(0, -1) : window.location.pathname) + 'ws';
+    let gateway = ((window.location.protocol === "https:") ? "wss://" : "ws://") + window.location.host + wsPath;
     let websocket;
     let textArea = document.getElementById("record");
     let enableFlowLock = false;
@@ -248,6 +249,7 @@
             initWebSocket();
         }, 3000);
         terminalWrite("[WebSerial] Connecting ...");
+        console.log("[WebSerial] gateway", gateway);
         websocket = new WebSocket(gateway);
         websocket.onopen = onOpen;
         websocket.onclose = onClose;

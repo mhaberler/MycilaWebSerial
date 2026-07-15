@@ -1,7 +1,7 @@
 # MycilaWebSerial
 
 [![Latest Release](https://img.shields.io/github/release/mathieucarbou/MycilaWebSerial.svg)](https://GitHub.com/mathieucarbou/MycilaWebSerial/releases/)
-[![PlatformIO Registry](https://badges.registry.platformio.org/packages/mathieucarbou/library/MycilaWebSerial.svg)](https://registry.platformio.org/libraries/mathieucarbou/MycilaWebSerial)
+[![PlatformIO Registry](https://badges.registry.platformio.org/packages/mathieucarbou/MycilaWebSerial.svg)](https://registry.platformio.org/libraries/mathieucarbou/MycilaWebSerial)
 
 [![GPLv3 license](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.txt)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](code_of_conduct.md)
@@ -9,24 +9,20 @@
 [![Build](https://github.com/mathieucarbou/MycilaWebSerial/actions/workflows/ci.yml/badge.svg)](https://github.com/mathieucarbou/MycilaWebSerial/actions/workflows/ci.yml)
 [![GitHub latest commit](https://badgen.net/github/last-commit/mathieucarbou/MycilaWebSerial)](https://GitHub.com/mathieucarbou/MycilaWebSerial/commit/)
 
-MycilaWebSerial is a Serial Monitor for ESP32 that can be accessed remotely via a web browser. Webpage is stored in program memory of the microcontroller.
+MycilaWebSerial is a Serial Monitor for ESP32 that can be accessed remotely via a web browser. The webpage is stored in program memory of the microcontroller.
 
-This library is based on the UI from [asjdf/WebSerialLite](https://github.com/asjdf/WebSerialLite) (and this part falls under GPL v3).
+This library is based on the UI from [asjdf/WebSerialLite](https://github.com/asjdf/WebSerialLite) (GPL v3).
 
-## Changes
+## Changes (v9)
 
-- Simplified callbacks
-- Fixed UI
-- Fixed Web Socket auto reconnect
-- Fixed Web Socket client cleanup (See `WEBSERIAL_MAX_WS_CLIENTS`)
-- Command history (up/down arrow keys) saved in local storage
-- Support logo and fallback to title if not found.
-- Arduino 3 / ESP-IDF 5.1 Compatibility
-- Improved performance: can stream up to 20 lines per second is possible
-- Support custom page with `WSL_CUSTOM_PAGE`
+Breaking changes from v8:
 
-To add a logo, add a handler for `/logo` to serve your logo in the image format you want, gzipped or not.
-You can use the [ESP32 embedding mechanism](https://docs.platformio.org/en/latest/platforms/espressif32.html).
+- Replaced [ESPAsyncWebServer](https://github.com/ESP32Async/ESPAsyncWebServer) / AsyncTCP with stock Arduino `WebServer` + [PicoWebsocket](https://github.com/mlesniew/PicoWebsocket)
+- **ESP32 only** (ESP8266 support removed)
+- `begin(WebServer& server, ...)` replaces `begin(AsyncWebServer* server, ...)`
+- `webSerial.handleClient()` must be called from `loop()` to poll WebSocket clients
+- `makeBuffer()` / `send(AsyncWebSocketMessageBuffer*)` replaced by `send(const uint8_t*, size_t)`
+- HTTP page and WebSocket both use port **80** on your `WebServer` (`/webserial` and `/webserialws`)
 
 ## Preview
 
@@ -36,63 +32,109 @@ You can use the [ESP32 embedding mechanism](https://docs.platformio.org/en/lates
 
 ## Features
 
-- Works on WebSockets
-- Realtime logging
-- Any number of Serial Monitors can be opened on the browser
-- Uses Async Webserver for better performance
-- Light weight (<3k)
-- Timestamp
-- Event driven
+- WebSocket serial console on `/webserialws` (same port as the web UI)
+- Realtime logging to one or more browser tabs
+- Command input with history (up/down arrow keys, stored in local storage)
+- Lightweight gzipped UI (<3k)
+- Optional browser-side timestamp and ANSI stripping (UI toggles)
+- Custom page support with `WSL_CUSTOM_PAGE`
 
 ## Dependencies
 
-- [ESP32Async/ESPAsyncWebServer](https://github.com/ESP32Async/ESPAsyncWebServer)
+- ESP32 Arduino core [`WebServer`](https://github.com/espressif/arduino-esp32/tree/master/libraries/WebServer) (included with the platform)
+- [PicoWebsocket](https://github.com/mlesniew/PicoWebsocket) (WebSocket framing)
 
 ## Usage
 
 ```c++
-  WebSerial webSerial;
+#include <WebServer.h>
+#include <MycilaWebSerial.h>
 
+WebServer server(80);
+WebSerial webSerial;
+
+void setup() {
+  // Connect WiFi first, then start the HTTP server, then register WebSerial routes.
+  server.begin();
   webSerial.onMessage([](const std::string& msg) { Serial.println(msg.c_str()); });
   webSerial.begin(server);
+}
 
-  webSerial.print("foo bar baz");
+void loop() {
+  server.handleClient();      // HTTP + WebSocket upgrade on /webserialws
+  webSerial.handleClient();   // Poll connected WebSocket clients
+  webSerial.print("hello\n");
+}
 ```
 
-If you need line buffering to use print(c), printf, write(c), etc:
+Open `http://<device-ip>/webserial` in a browser.
+
+### Line buffering
+
+Required for `print(c)`, `printf`, etc. Call **before** `begin()`:
 
 ```c++
-  WebSerial webSerial;
-
-  webSerial.onMessage([](const std::string& msg) { Serial.println(msg.c_str()); });
-  webSerial.begin(server);
-
-  webSerial.setBuffer(100); // initial buffer size
-
-  webSerial.printf("Line 1: %" PRIu32 "\nLine 2: %" PRIu32, count, ESP.getFreeHeap());
-  webSerial.println();
-  webSerial.print("Line ");
-  webSerial.print(3);
-  webSerial.println();
+webSerial.setBuffer(100);
+webSerial.begin(server);
 ```
 
-`WebSerial` is a class. It is not a static instance anymore.
-This allows you to initialize it only when needed in order to save memory space:
+### High-throughput output
 
 ```c++
-  WebSerial* webSerial = nullptr;
-
-  void setup() {
-    if (shouldEnableWebSerial) {
-      webSerial = new WebSerial();
-      webSerial->onMessage([](const std::string& msg) { Serial.println(msg.c_str()); });
-      webSerial->begin(server);
-    }
-  }
-
-  void loop() {
-    if (webSerial) {
-      webSerial->print("foo bar baz");
-    }
-  }
+webSerial.send(reinterpret_cast<const uint8_t*>(data), len);
 ```
+
+### Optional lazy initialization
+
+```c++
+WebSerial* webSerial = nullptr;
+
+void setup() {
+  if (shouldEnableWebSerial) {
+    webSerial = new WebSerial();
+    server.begin();
+    webSerial->begin(server);
+  }
+}
+
+void loop() {
+  server.handleClient();
+  if (webSerial) {
+    webSerial->handleClient();
+    webSerial->print("hello\n");
+  }
+}
+```
+
+## PlatformIO example (WiFi station)
+
+The [`Logging`](examples/Logging/Logging.cpp) example connects as a WiFi station. Credentials are passed via build flags in [`platformio.ini`](platformio.ini):
+
+```ini
+build_flags =
+  -DWIFI_SSID=\"${sysenv.WIFI_SSID}\"
+  -DWIFI_PASS=\"${sysenv.WIFI_PASSWORD}\"
+```
+
+Build and upload:
+
+```bash
+export WIFI_SSID='MyNetwork'
+export WIFI_PASSWORD='MyPassword'
+pio run -e arduino-3 -t upload
+```
+
+## Endpoints
+
+| Service | Port | Default path |
+|---------|------|--------------|
+| Web UI | 80 (`WebServer`) | `/webserial` |
+| WebSocket | 80 (same `WebServer`) | `/webserialws` |
+
+Both paths are configurable in `begin(server, htmlPath, wsPath)`.
+
+To add a logo, register a `/logo` handler on your `WebServer`.
+
+## DataLogger example
+
+The [`DataLogger`](examples/DataLogger/DataLogger.ino) example still targets **v8** (AsyncWebServer + MycilaESPConnect) and is not built in CI for v9.

@@ -1,38 +1,58 @@
 /*
  * This example shows how to use WebSerial variant to send logging data to the browser.
  *
- * Before using this example, make sure to look at the WebSerial example before and its description.\
+ * HTTP and WebSocket are both served on port 80 (/webserial and /webserialws).
+ * Call webSerial.handleClient() from loop() to poll WebSocket clients.
  *
- * You might want to control these flags to control the async library performance:
- *  -D CONFIG_ASYNC_TCP_QUEUE_SIZE=64
- *  -D CONFIG_ASYNC_TCP_RUNNING_CORE=1
- *  -D WS_MAX_QUEUED_MESSAGES=128
+ * WiFi credentials come from platformio.ini via WIFI_SSID / WIFI_PASS build flags.
+ * Set environment variables before building, for example:
+ *   export WIFI_SSID='MyNetwork'
+ *   export WIFI_PASSWORD='MyPassword'
  */
 #include <Arduino.h>
-#if defined(ESP8266)
-#include <ESP8266WiFi.h>
-#include <ESPAsyncTCP.h>
-#elif defined(ESP32)
-#include <AsyncTCP.h>
-#include <WiFi.h>
-#endif
-#include <DNSServer.h>
-#include <ESPAsyncWebServer.h>
-#include <WString.h>
 #include <MycilaWebSerial.h>
+#include <WebServer.h>
+#include <WiFi.h>
 
-AsyncWebServer server(80);
+#ifndef WIFI_SSID
+  #error "WIFI_SSID is not defined. Set WIFI_SSID/WIFI_PASSWORD in the environment or platformio.ini."
+#endif
+
+#ifndef WIFI_PASS
+  #error "WIFI_PASS is not defined. Set WIFI_SSID/WIFI_PASSWORD in the environment or platformio.ini."
+#endif
+
+WebServer server(80);
 WebSerial webSerial;
 
 static uint32_t last = millis();
 static uint32_t count = 0;
 
+static void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+
+  Serial.printf("Connecting to %s", WIFI_SSID);
+  uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print('.');
+    if (millis() - start > 30000) {
+      Serial.println();
+      Serial.println("WiFi connection timeout");
+      return;
+    }
+  }
+
+  Serial.println();
+  Serial.print("IP address: ");
+  Serial.println(WiFi.localIP());
+}
+
 void setup() {
   Serial.begin(115200);
 
-  WiFi.softAP("WSLDemo");
-  Serial.print("IP Address: ");
-  Serial.println(WiFi.softAPIP().toString());
+  connectWiFi();
 
 #ifdef WSL_CUSTOM_PAGE
   const char* customHtmlPage = "Hello! This is a custom web page of webserial.";
@@ -40,23 +60,29 @@ void setup() {
 #endif
 
   webSerial.onMessage([](const std::string& msg) { Serial.println(msg.c_str()); });
-  webSerial.begin(&server);
   webSerial.setBuffer(100);
 
-  server.onNotFound([](AsyncWebServerRequest* request) { request->redirect("/webserial"); });
+  server.onNotFound([]() {
+    server.sendHeader("Location", "/webserial", true);
+    server.send(302, "text/plain", "");
+  });
+
   server.begin();
+  webSerial.begin(server);
 }
 
 void loop() {
+  server.handleClient();
+  webSerial.handleClient();
+
   if (millis() - last > 1000) {
     count++;
 
     webSerial.print(F("IP address: "));
-    webSerial.println(WiFi.softAPIP());
+    webSerial.println(WiFi.localIP());
     webSerial.printf("Uptime: %lums\n", millis());
     webSerial.printf("Free heap: %" PRIu32 "\n", ESP.getFreeHeap());
 
-    // with ansi escape codes
     webSerial.printf("\033[1mIteration:\033[22m %lu\n", count);
     Serial.printf("\033[1mIteration:\033[22m %lu\n", count);
 

@@ -1,6 +1,9 @@
 /*
  * This example shows how to use WebSerial to act as a data logger to stream the Serial output of another ESP32
  *
+ * NOTE: This example requires MycilaWebSerial v8 (AsyncWebServer) and MycilaESPConnect.
+ * It is not compatible with v9+ (WebServer + PicoWebsocket).
+ *
  * Connect the ESP32 running this code to the other ESP32's Serial RX/TX debug pins. The serial logs and crash dumps will be sent to the browser.
  */
 #include <Arduino.h>

@@ -4,66 +4,149 @@
  */
 #include "MycilaWebSerial.h"
 #include <assert.h>
+#include <base64.h>
+#include <cstring>
 #include <string>
 #include <utility>
+
+#if defined(ESP32)
+  #include <mbedtls/sha1.h>
+#endif
+
+String WebSerial::_wsAcceptKey(const String& secWebSocketKey) {
+#if defined(ESP32)
+  uint8_t hash[20];
+  const String challenge = secWebSocketKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  mbedtls_sha1_context ctx;
+  mbedtls_sha1_init(&ctx);
+  mbedtls_sha1_starts(&ctx);
+  mbedtls_sha1_update(&ctx, reinterpret_cast<const unsigned char*>(challenge.c_str()), challenge.length());
+  mbedtls_sha1_finish(&ctx, hash);
+  mbedtls_sha1_free(&ctx);
+  return base64::encode(hash, 20);
+#else
+  return String();
+#endif
+}
 
 void WebSerial::setAuthentication(std::string username, std::string password) {
   _username = std::move(username);
   _password = std::move(password);
   _authenticate = !_username.empty() && !_password.empty();
-  if (_ws) {
-    _ws->setAuthentication(_username.c_str(), _password.c_str());
+  if (_authenticate) {
+    const String credentials = String(_username.c_str()) + ":" + String(_password.c_str());
+    _authHeader = "Basic " + base64::encode(credentials);
+  } else {
+    _authHeader = "";
   }
 }
 
-void WebSerial::begin(AsyncWebServer* server, const char* urlHtmlPage, const char* urlWebSocket) {
+void WebSerial::begin(WebServer& server, const char* urlHtmlPage, const char* urlWebSocket) {
   if (urlWebSocket == nullptr) {
     return;
   }
 
-  _server = server;
-  _ws = new AsyncWebSocket(urlWebSocket);
+  _server = &server;
+  _urlHtmlPage = urlHtmlPage;
+  _wsPath = urlWebSocket;
 
-  if (_authenticate) {
-    _ws->setAuthentication(_username.c_str(), _password.c_str());
-  }
+  _server->collectAllHeaders();
 
   if (urlHtmlPage != nullptr && _htmlPage != nullptr) {
-    _server->on(urlHtmlPage, HTTP_GET, [&](AsyncWebServerRequest* request) {
-      if (_authenticate) {
-        if (!request->authenticate(_username.c_str(), _password.c_str()))
-          return request->requestAuthentication();
-      }
-
-      AsyncWebServerResponse* response = request->beginResponse(200, "text/html", _htmlPage, _htmlPageSize);
-      if (_htmlPageEncoding != nullptr) {
-        response->addHeader("Content-Encoding", _htmlPageEncoding);
-      }
-
-      request->send(response);
-    });
+    _server->on(urlHtmlPage, HTTP_GET, [this]() { _handleHtmlPage(); });
   }
 
-  _ws->onEvent([&](__unused AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type, __unused void* arg, uint8_t* data, __unused size_t len) -> void {
-    if (type == WS_EVT_CONNECT) {
-      client->setCloseClientOnQueueFull(false);
+  _server->on(_wsPath.c_str(), HTTP_GET, [this]() { _handleWebSocketUpgrade(); });
+
+  _configured = true;
+  log_i("WebSerial: HTTP %s, WebSocket %s on port 80", urlHtmlPage ? urlHtmlPage : "(none)", urlWebSocket);
+}
+
+void WebSerial::_handleHtmlPage() {
+  if (_authenticate && !_server->authenticate(_username.c_str(), _password.c_str())) {
+    _server->requestAuthentication();
+    return;
+  }
+
+  _server->sendHeader(F("Cache-Control"), F("no-cache, no-store, must-revalidate"));
+  if (_htmlPageEncoding != nullptr) {
+    _server->sendHeader(F("Content-Encoding"), _htmlPageEncoding);
+  }
+  _server->send_P(200, PSTR("text/html"), reinterpret_cast<PGM_P>(_htmlPage), _htmlPageSize);
+}
+
+void WebSerial::_handleWebSocketUpgrade() {
+  if (_authenticate) {
+    const String authorization = _server->header("Authorization");
+    if (authorization != _authHeader) {
+      _server->send(401, "text/plain", "Unauthorized");
       return;
     }
-    if (type == WS_EVT_DATA) {
-      AwsFrameInfo* info = (AwsFrameInfo*)arg;
-      if (info->final && info->index == 0 && info->len == len) {
-        if (info->opcode == WS_TEXT) {
-          data[len] = 0;
-        }
-        if (strcmp((char*)data, "ping") == 0)
-          client->text("pong");
-        else if (_recv)
-          _recv(data, len);
+  }
+
+  String upgrade = _server->header("Upgrade");
+  String connection = _server->header("Connection");
+  const String wsKey = _server->header("Sec-WebSocket-Key");
+
+  upgrade.toLowerCase();
+  connection.toLowerCase();
+
+  if (upgrade != "websocket" || connection.indexOf("upgrade") < 0 || wsKey.length() != 24) {
+    _server->send(400, "text/plain", "Bad Request");
+    return;
+  }
+
+  if (_wsClients.size() >= WSL_MAX_WS_CLIENTS) {
+    _server->send(503, "text/plain", "Too Many Connections");
+    return;
+  }
+
+  NetworkClient client = _server->client();
+  client.printf(
+    "HTTP/1.1 101 Switching Protocols\r\n"
+    "Upgrade: websocket\r\n"
+    "Connection: Upgrade\r\n"
+    "Sec-WebSocket-Accept: %s\r\n\r\n",
+    _wsAcceptKey(wsKey).c_str());
+  client.setSSE(true);
+
+  _wsClients.emplace_front(std::move(client), _wsInterface);
+  log_i("WebSerial: WebSocket client connected (%u)", static_cast<unsigned>(_wsClients.size()));
+}
+
+void WebSerial::handleClient() {
+  if (!_configured) {
+    return;
+  }
+
+  // Poll clients — same structure as PicoWebsocket multi_client example.
+  uint8_t buffer[128];
+
+  for (auto it = _wsClients.begin(); it != _wsClients.end();) {
+    WsClient& websocket = *it;
+
+    if (!websocket.ws.connected()) {
+      log_i("WebSerial: WebSocket client disconnected");
+      it = _wsClients.erase(it);
+      continue;
+    }
+
+    if (websocket.ws.available()) {
+      const int bytesRead = websocket.ws.read(buffer, sizeof(buffer));
+      if (bytesRead <= 0) {
+        ++it;
+        continue;
+      }
+
+      if (bytesRead == 4 && memcmp(buffer, "ping", 4) == 0) {
+        websocket.ws.write(reinterpret_cast<const uint8_t*>("pong"), 4, true, false);
+      } else if (_recv) {
+        _recv(buffer, static_cast<size_t>(bytesRead));
       }
     }
-  });
 
-  _server->addHandler(_ws);
+    ++it;
+  }
 }
 
 #ifdef WSL_CUSTOM_PAGE
@@ -84,7 +167,7 @@ bool WebSerial::setCustomHtmlPage(const char* ptr, const char* encoding) {
     return false;
   }
 
-  return setCustomHtmlPage((const uint8_t*)ptr, strlen(ptr), encoding);
+  return setCustomHtmlPage(reinterpret_cast<const uint8_t*>(ptr), strlen(ptr), encoding);
 }
 #endif
 
@@ -94,50 +177,44 @@ void WebSerial::onMessage(WSLMessageHandler recv) {
 
 void WebSerial::onMessage(WSLStringMessageHandler callback) {
   _recvString = std::move(callback);
-  _recv = [&](uint8_t* data, size_t len) {
-    if (data && len) {
+  _recv = [this](uint8_t* data, size_t len) {
+    if (data && len && _recvString) {
       std::string msg;
       msg.reserve(len);
-      msg.append((char*)data);
+      msg.append(reinterpret_cast<char*>(data), len);
       _recvString(msg);
     }
   };
 }
 
 size_t WebSerial::write(uint8_t m) {
-  if (!_ws)
+  if (!_configured) {
     return 0;
+  }
 
-  // We do not support non-buffered write on webserial
-  // we fail with a stack trace allowing the user to change the code to use write(const uint8_t* buffer, size_t size) instead
   if (!_initialBufferCapacity) {
-#ifdef ESP8266
-    ets_printf("Non-buffered write is not supported: use webSerial.setBuffer(size_t)");
-#else
     log_e("Non-buffered write is not supported: use webSerial.setBuffer(size_t)");
-#endif
     assert(false);
     return 0;
   }
 
   write(&m, 1);
-  return (1);
+  return 1;
 }
 
 size_t WebSerial::write(const uint8_t* buffer, size_t size) {
-  if (!_ws || size == 0)
+  if (!_configured || size == 0) {
     return 0;
+  }
 
-  // No buffer, send directly (i.e. use case for log streaming)
   if (!_initialBufferCapacity) {
     size = buffer[size - 1] == '\n' ? size - 1 : size;
     _send(buffer, size);
     return size;
   }
 
-  // fill the buffer while sending data for each EOL
-  size_t start = 0, end = 0;
-  while (end < size) {
+  size_t start = 0;
+  for (size_t end = 0; end < size; end++) {
     if (buffer[end] == '\n') {
       if (end > start) {
         _buffer.append(reinterpret_cast<const char*>(buffer + start), end - start);
@@ -145,23 +222,28 @@ size_t WebSerial::write(const uint8_t* buffer, size_t size) {
       _send(reinterpret_cast<const uint8_t*>(_buffer.c_str()), _buffer.length());
       start = end + 1;
     }
-    end++;
   }
-  if (end > start) {
-    _buffer.append(reinterpret_cast<const char*>(buffer + start), end - start);
+  if (size > start) {
+    _buffer.append(reinterpret_cast<const char*>(buffer + start), size - start);
   }
   return size;
 }
 
+void WebSerial::send(const uint8_t* buffer, size_t size) {
+  _send(buffer, size);
+}
+
 void WebSerial::_send(const uint8_t* buffer, size_t size) {
-  if (_ws && size > 0) {
-    _ws->cleanupClients(WSL_MAX_WS_CLIENTS);
-    if (_ws->count()) {
-      _ws->textAll((const char*)buffer, size);
+  if (!_configured || size == 0 || _wsClients.empty()) {
+    return;
+  }
+
+  for (auto& websocket : _wsClients) {
+    if (websocket.ws.connected()) {
+      websocket.ws.write(buffer, size, true, false);
     }
   }
 
-  // if buffer grew too much, free it, otherwise clear it
   if (_initialBufferCapacity) {
     if (_buffer.length() > _initialBufferCapacity) {
       setBuffer(_initialBufferCapacity);
