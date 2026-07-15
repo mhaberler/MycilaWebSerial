@@ -1,3 +1,36 @@
+# Default target: riscv32-esp-elf (logger / arduino-3 on esp32-c6).
+# For Xtensa envs (arduino-2, S3): use xtensa-esp32-elf or xtensa-esp32s3-elf.
+CompileFlags:
+  Add:
+    - "-Wall"
+    - "-Wextra"
+    - "-Wunused-variable"
+    - "-Wunused-function"
+    - "-Wno-unused-parameter"
+    - "-Wno-reserved-identifier"
+  Remove:
+    - "-misc-unused-parameters"
+    - "-mfix-esp32-psram-cache-issue"
+    - "-mfix-esp32-psram-cache-strategy=*"
+    - "-fno-shrink-wrap"
+    - "-fno-malloc-dce"
+    - "-fno-tree-switch-conversion"
+    - "-fstrict-volatile-bitfields"
+    - "-fzero-init-padding-bits=*"
+    - "-free"
+    - "-fipa-pta"
+    - "-march=*"
+    - "-mtune=*"
+    - "-mdisable-hardware-atomics"
+    - "-mlongcalls"
+    - "-mtext-section-literals"
+    - "-mtarget-align"
+    - "-mno-target-align"
+    - "-isysroot"
+Index:
+  Background: Skip
+  StandardLibrary: true
+---
 CompileFlags:
   BuiltinHeaders: QueryDriver
 Diagnostics:
@@ -11,3 +44,14 @@ CompileFlags:
     - "c++"
     - "-include"
     - "Arduino.h"
+---
+CompileFlags:
+  Remove:
+    - -mlongcalls
+    - -mtext-section-literals
+    - -fno-tree-switch-conversion
+    - -free
+    - -fstrict-volatile-bitfields
+  Add:
+    - -ferror-limit=0
+    - --target=riscv32-esp-elf

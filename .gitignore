@@ -2,6 +2,8 @@
 .lh
 /.pio
 /.vscode
+compile_commands.json
+.cache
 
 /logs
 /portal/node_modules
