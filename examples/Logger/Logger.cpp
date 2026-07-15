@@ -6,6 +6,10 @@
  *   log webserial
  *   log both
  *
+ * Filter MycilaLogger verbosity at runtime via:
+ *   level
+ *   level none|error|warn|info|debug|verbose
+ *
  * Commands work from the WebSerial terminal or USB Serial monitor.
  *
  * WiFi credentials come from platformio.ini via WIFI_SSID / WIFI_PASS build flags.
@@ -91,6 +95,44 @@ static void setLogOutput(LogOutput mode) {
     logger.forwardTo(&webSerial);
 }
 
+struct LogLevelEntry {
+  const char* name;
+  uint8_t level;
+};
+
+static constexpr LogLevelEntry kLogLevels[] = {
+  {"none", ARDUHAL_LOG_LEVEL_NONE},
+  {"error", ARDUHAL_LOG_LEVEL_ERROR},
+  {"warn", ARDUHAL_LOG_LEVEL_WARN},
+  {"info", ARDUHAL_LOG_LEVEL_INFO},
+  {"debug", ARDUHAL_LOG_LEVEL_DEBUG},
+  {"verbose", ARDUHAL_LOG_LEVEL_VERBOSE},
+};
+
+static const char* logLevelName(uint8_t level) {
+  for (const LogLevelEntry& entry : kLogLevels) {
+    if (entry.level == level)
+      return entry.name;
+  }
+  return "unknown";
+}
+
+static bool parseLogLevel(const char* name, uint8_t* out) {
+  for (const LogLevelEntry& entry : kLogLevels) {
+    if (strcmp(name, entry.name) == 0) {
+      *out = entry.level;
+      return true;
+    }
+  }
+  return false;
+}
+
+static void printHelp(const char* source) {
+  ackTo(source, "[LOGGER] Commands:");
+  ackTo(source, "  log serial | log webserial | log both");
+  ackTo(source, "  level | level none|error|warn|info|debug|verbose");
+}
+
 static void handleLogCommand(const char* raw, const char* source) {
   logReceivedCommand(source, raw);
 
@@ -101,11 +143,29 @@ static void handleLogCommand(const char* raw, const char* source) {
     setLogOutput(LogOutput::WebSerial);
   } else if (cmd == "log both") {
     setLogOutput(LogOutput::Both);
+  } else if (cmd == "level") {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "[LOGGER] Log level is %s", logLevelName(logger.getLevel()));
+    ackTo(source, buf);
+    return;
+  } else if (cmd.startsWith("level ")) {
+    const char* name = cmd.c_str() + 6;
+    uint8_t level = 0;
+    if (!parseLogLevel(name, &level)) {
+      ackTo(source, "[LOGGER] Unknown level. Use: none | error | warn | info | debug | verbose");
+      return;
+    }
+    logger.setLevel(level);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "[LOGGER] Log level set to %s", logLevelName(level));
+    ackTo(source, buf);
+    return;
   } else if (cmd == "help" || cmd == "log help") {
-    ackTo(source, "[LOGGER] Commands: log serial | log webserial | log both");
+    printHelp(source);
     return;
   } else {
-    ackTo(source, "[LOGGER] Unknown command. Use: log serial | log webserial | log both");
+    printHelp(source);
+    ackTo(source, "[LOGGER] Unknown command.");
     return;
   }
 
@@ -174,7 +234,7 @@ void setup() {
   webSerial.begin(server);
 
   setLogOutput(LogOutput::Both);
-  logger.info(TAG, "Ready. Commands: log serial | log webserial | log both");
+  logger.info(TAG, "Ready. Type help for commands.");
   logger.info(TAG, "Open http://%s/webserial", WiFi.localIP().toString().c_str());
 }
 

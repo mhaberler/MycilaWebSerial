@@ -108,7 +108,7 @@ void loop() {
 
 ## PlatformIO example (WiFi station)
 
-The [`Logging`](examples/Logging/Logging.ino) example connects as a WiFi station. Credentials are passed via build flags in [`platformio.ini`](platformio.ini):
+The [`Logging`](examples/Logging/Logging.cpp) example connects as a WiFi station. Credentials are passed via build flags in [`platformio.ini`](platformio.ini):
 
 ```ini
 build_flags =
@@ -148,20 +148,44 @@ void setup() {
 }
 ```
 
-Switch outputs at runtime via `logger.getOutputs().clear()` then re-register sinks. The [`Logger`](examples/Logger/Logger.ino) example defaults to both and accepts `log serial`, `log webserial`, and `log both` from the WebSerial terminal or USB Serial.
+Switch outputs at runtime via `logger.getOutputs().clear()` then re-register sinks.
 
-Build the Logger example locally (uses sibling fork at `../MycilaLogger`):
+### Logger example
+
+The [`Logger`](examples/Logger/Logger.cpp) example is the full MycilaLogger + WebSerial integration demo. It connects over WiFi, redirects Arduino core logs into MycilaLogger, emits a periodic structured heartbeat, and accepts runtime commands from the WebSerial terminal or USB Serial monitor.
+
+| Command | Action |
+|---------|--------|
+| `log serial` | Log to USB Serial only |
+| `log webserial` | Log to WebSerial only |
+| `log both` | Log to Serial and WebSerial (default) |
+| `level` | Show current MycilaLogger level |
+| `level none` | Suppress MycilaLogger output |
+| `level error` | Errors only |
+| `level warn` | Warnings and above |
+| `level info` | Info and above |
+| `level debug` | Debug and above (default at boot) |
+| `level verbose` | All MycilaLogger levels |
+| `help` | List commands |
+
+`level` adjusts MycilaLogger filtering only (`logger.setLevel()`). Arduino core logs redirected via `redirectArduinoLogs()` are not filtered by this command.
+
+Build and upload the Logger example:
 
 ```bash
-PLATFORMIO_SRC_DIR=examples/Logger pio run -e logger -t upload
+export WIFI_SSID='MyNetwork'
+export WIFI_PASSWORD='MyPassword'
+pio run -e logger -t upload
 ```
+
+Set `src_dir = examples/Logger` in [`platformio.ini`](platformio.ini) or pass `PLATFORMIO_SRC_DIR=examples/Logger` for one-off builds.
 
 ## Examples
 
 | Example | Description |
 |---------|-------------|
-| [`Logging`](examples/Logging/Logging.ino) | Raw `WebSerial` print/printf demo |
-| [`Logger`](examples/Logger/Logger.ino) | MycilaLogger with runtime Serial / WebSerial / both toggle |
+| [`Logging`](examples/Logging/Logging.cpp) | Raw `WebSerial` print/printf demo |
+| [`Logger`](examples/Logger/Logger.cpp) | MycilaLogger + WebSerial with runtime sink and level control |
 | [`HighPerf`](examples/HighPerf/HighPerf.ino) | High-throughput `send()` benchmark |
 | [`DataLogger`](examples/DataLogger/DataLogger.ino) | v8 only (AsyncWebServer), not in CI |
 
